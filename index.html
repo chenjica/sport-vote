@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>運動迷思大投票</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;background:#eef4fa;color:#16324a;line-height:1.55}
+main{max-width:640px;margin:0 auto;padding:18px 14px 120px}
+.wide{max-width:900px}
+h1{font-size:1.5rem;margin:.2em 0}
+.card{background:#fff;border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 2px 8px #16324a14}
+.card h2{font-size:1.1rem;margin:0 0 10px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:12px 16px;background:#14618f;color:#fff}
+button:disabled{background:#9db2c2;cursor:default}
+.opt{display:block;width:100%;text-align:left;background:#f3f7fb;color:#16324a;border:2px solid #dbe6ef;margin:8px 0}
+.opt[aria-pressed=true]{border-color:#14618f;background:#dcecf8;font-weight:700}
+.bar{position:relative;margin:8px 0;padding:8px 10px;border-radius:8px;background:#f3f7fb;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:#c5ddf0}
+.bar span{position:relative;display:flex;justify-content:space-between;gap:10px}
+.bar.right i{background:#a9e0c4}
+.bar.right{outline:2px solid #178a54;font-weight:700}
+.note{background:#eef8f2;border-radius:8px;padding:10px;margin-top:10px}
+small{color:#5b7286}
+#foot{position:fixed;left:0;right:0;bottom:0;background:#fff;padding:12px;text-align:center;box-shadow:0 -2px 10px #16324a22}
+#qr{display:flex;justify-content:center;margin:10px}
+#qr img,#qr canvas{max-width:100%}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+input{font:inherit;padding:10px;border-radius:8px;border:2px solid #dbe6ef;width:140px}
+.url{word-break:break-all;font-size:.85rem;text-align:center}
+</style>
+</head>
+<body>
+<main id="app"><p>載入中…</p></main>
+<div id="foot" hidden></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+var app = document.getElementById('app'), foot = document.getElementById('foot');
+var B, P, picks = [], teacher = false, page = 0, shown = '', timer;
+
+var API = 'https://script.google.com/macros/s/AKfycbyDN6pvpLtSJGtw_zXdIiPZ3p1rSZrO1Ab-fFgBamraZLaSziP1pZ63wRG-JznltohWvQ/exec';
+// credentials:'omit' = 不帶手機上的 Google 登入資訊
+function call(name) {
+  var args = [].slice.call(arguments, 1);
+  return fetch(API, {method: 'POST', credentials: 'omit', body: JSON.stringify({fn: name, args: args})})
+    .then(function (r) { return r.json(); })
+    .then(function (j) { if (j.error) throw new Error(j.error); return j.data; });
+}
+function store(k, v) {
+  try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); }
+  catch (e) { return null; }
+}
+var voter = store('voter') || Math.random().toString(36).slice(2, 12);
+store('voter', voter);
+
+function el(tag, attrs, text) {
+  var e = document.createElement(tag);
+  for (var k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function mine() { return store('ans' + P.round); }
+
+function results(i, box) {
+  var row = P.counts[i], total = row.reduce(function (a, b) { return a + b; }, 0), me = !teacher && mine();
+  var card = el('div', {'class': 'card'});
+  card.appendChild(el('h2', {}, (i + 1) + '. ' + B.questions[i].q));
+  B.questions[i].o.forEach(function (t, j) {
+    var pct = total ? Math.round(row[j] * 100 / total) : 0, right = P.key && P.key[i].a === j;
+    var bar = el('div', {'class': 'bar' + (right ? ' right' : '')}), fill = el('i'), line = el('span');
+    fill.style.width = pct + '%';
+    line.appendChild(el('b', {style: 'font-weight:inherit'}, (right ? '✅ ' : '') + t + (me && me[i] === j ? '（我選的）' : '')));
+    line.appendChild(el('b', {}, pct + '%'));
+    bar.appendChild(fill); bar.appendChild(line); card.appendChild(bar);
+  });
+  if (P.key) {
+    var n = el('div', {'class': 'note'}, P.key[i].e);
+    n.appendChild(el('br'));
+    n.appendChild(el('small', {}, '依據：' + P.key[i].s));
+    card.appendChild(n);
+  }
+  box.appendChild(card);
+}
+
+function voteView() {
+  app.appendChild(el('h1', {}, '運動迷思大投票'));
+  app.appendChild(el('p', {}, '共 10 題，選出你認為最正確的答案。匿名作答，不用填姓名。'));
+  var send = el('button', {}, '');
+  function count() {
+    var n = picks.filter(function (v) { return v !== undefined; }).length;
+    send.textContent = n < 10 ? '已作答 ' + n + ' / 10' : '送出我的答案';
+    send.disabled = n < 10;
+  }
+  B.questions.forEach(function (x, i) {
+    var card = el('div', {'class': 'card'});
+    card.appendChild(el('h2', {}, (i + 1) + '. ' + x.q));
+    x.o.forEach(function (t, j) {
+      var b = el('button', {'class': 'opt', 'aria-pressed': picks[i] === j}, t);
+      b.onclick = function () {
+        picks[i] = j;
+        [].forEach.call(card.querySelectorAll('.opt'), function (o) { o.setAttribute('aria-pressed', o === b); });
+        count();
+      };
+      card.appendChild(b);
+    });
+    app.appendChild(card);
+  });
+  send.onclick = function () {
+    send.disabled = true; send.textContent = '傳送中…';
+    var ans = picks.slice();
+    call('submit', P.round, voter, ans).then(function (r) {
+      if (r.ok) store('ans' + P.round, ans);
+      shown = ''; refresh();
+    }, function () { send.disabled = false; send.textContent = '傳送失敗，再按一次'; });
+  };
+  count(); foot.appendChild(send); foot.hidden = false;
+}
+
+function teacherView() {
+  app.className = 'wide';
+  app.appendChild(el('h1', {}, '運動迷思大投票'));
+  if (P.phase === 0) {
+    app.appendChild(el('p', {style: 'text-align:center;font-size:1.3rem'}, '請用手機掃描 QR code 作答'));
+    var q = el('div', {id: 'qr'}); app.appendChild(q);
+    if (window.QRCode) new QRCode(q, {text: B.url, width: 340, height: 340});
+    app.appendChild(el('p', {'class': 'url'}, B.url));
+  }
+  app.appendChild(el('h2', {style: 'text-align:center'}, '已收到 ' + P.n + ' 份答案'));
+  if (P.counts) {
+    results(page, app);
+    var nav = el('div', {'class': 'row', style: 'justify-content:center'});
+    [['← 上一題', -1], ['下一題 →', 1]].forEach(function (d) {
+      var b = el('button', {}, d[0]);
+      b.disabled = page + d[1] < 0 || page + d[1] > 9;
+      b.onclick = function () { page += d[1]; draw(); };
+      nav.appendChild(b);
+    });
+    app.appendChild(nav);
+  }
+  var ctl = el('div', {'class': 'row', style: 'justify-content:center'});
+  function act(label, fn, arg, ask) {
+    var b = el('button', {}, label);
+    b.onclick = function () {
+      if (ask && !confirm(ask)) return;
+      b.disabled = true;
+      call(fn, arg).then(function (r) { P = r; page = 0; draw(); }, function (e) { alert(e.message); b.disabled = false; });
+    };
+    ctl.appendChild(b);
+  }
+  if (P.phase === 0) act('① 公布投票結果', 'setPhase', 1);
+  if (P.phase === 1) act('② 公布正確答案', 'setPhase', 2);
+  if (P.phase > 0) act('回到作答階段', 'setPhase', 0);
+  act('清空並開新場次', 'newRound', undefined, '確定開新場次？目前畫面上的票數會歸零。');
+  foot.appendChild(ctl); foot.hidden = false;
+}
+
+function draw() {
+  app.textContent = ''; foot.textContent = ''; foot.hidden = true;
+  shown = [P.round, P.phase, teacher ? P.n : !!mine()].join();
+  if (teacher) return teacherView();
+  if (P.phase === 0 && !mine()) return voteView();
+  if (P.phase === 0) {
+    app.appendChild(el('div', {'class': 'card'}, '✅ 已送出！請看前方螢幕，等老師公布投票結果。'));
+    return;
+  }
+  app.appendChild(el('h1', {}, P.phase === 1 ? '大家怎麼選？' : '正確答案'));
+  var me = mine();
+  if (P.key && me) {
+    var score = me.filter(function (v, i) { return v === P.key[i].a; }).length;
+    app.appendChild(el('div', {'class': 'card'}, '你答對 ' + score + ' / 10 題'));
+  }
+  for (var i = 0; i < 10; i++) results(i, app);
+  if (P.key) app.appendChild(el('p', {}, '以上為一般健康教育，不能取代個別診斷。身體不適請就醫。'));
+}
+
+function refresh() {
+  clearTimeout(timer);
+  call('poll').then(function (r) {
+    P = r;
+    var key = [P.round, P.phase, teacher ? P.n : !!mine()].join();
+    if (key !== shown) { if (key.split(',')[0] !== shown.split(',')[0]) picks = []; draw(); }
+  }).then(next, next);
+  function next() { clearTimeout(timer); timer = setTimeout(refresh, (teacher ? 5000 : 9000) + Math.random() * 3000); }
+}
+
+function showResults() {
+  call('poll').then(function (r) { teacher = true; P = r; shown = ''; draw(); refresh(); },
+    function () { alert('連線失敗，請再試一次'); location.reload(); });
+}
+
+call('boot').then(function (b) {
+  B = b;
+  B.url = location.origin + location.pathname;
+  var link = el('p', {style: 'text-align:center'}), a = el('a', {href: '#'}, '查看投票結果');
+  a.onclick = function (e) { e.preventDefault(); link.hidden = true; showResults(); };
+  link.appendChild(a); document.body.insertBefore(link, foot);
+  link.style.paddingBottom = '90px';
+  refresh();
+}, function () { app.textContent = '連線失敗，請重新整理頁面。'; });
+</script>
+</body>
+</html>
